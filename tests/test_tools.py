@@ -1,0 +1,63 @@
+import json, os, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent.parent / "bin"
+
+def run(tool, *a, env=None):
+    return subprocess.run([sys.executable, str(BIN / tool), *map(str, a)], capture_output=True, text=True, env={**os.environ, **(env or {})})
+
+class BoundedRun(unittest.TestCase):
+    def test_exit_code_and_log(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        r = run("bounded-run", "--log", log, "--", "sh", "-c", "echo hi; exit 3")
+        self.assertEqual(r.returncode, 3); self.assertIn("exit=3", r.stdout); self.assertEqual(log.read_text(), "hi\n")
+
+    def test_tail_truncates_but_log_is_full(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        r = run("bounded-run", "--tail", "10", "--log", log, "--", "sh", "-c", "seq 1 1000")
+        self.assertIn("omitted", r.stdout); self.assertGreater(len(log.read_text()), 1000)
+
+    def test_timeout_returns_124(self):
+        r = run("bounded-run", "--timeout", "0.5", "--", "sleep", "30")
+        self.assertEqual(r.returncode, 124)
+
+class MemGate(unittest.TestCase):
+    def test_ok(self):
+        self.assertEqual(run("mem-gate", env={"MEM_GATE_FREE_PCT": "40", "MEM_GATE_SWAP_MB": "10"}).returncode, 0)
+
+    def test_low_free_blocks(self):
+        self.assertEqual(run("mem-gate", env={"MEM_GATE_FREE_PCT": "5"}).returncode, 1)
+
+    def test_swap_blocks(self):
+        self.assertEqual(run("mem-gate", env={"MEM_GATE_FREE_PCT": "50", "MEM_GATE_SWAP_MB": "9000"}).returncode, 1)
+
+class ProfileSwitch(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp()); (self.d / "agents").mkdir()
+        (self.d / "agents" / "builder.json").write_text(json.dumps({"model": "old", "effort": "low", "prompt": "keep me"}))
+        self.prof = self.d / "p.json"
+        self.prof.write_text(json.dumps({"profiles": {"stable": {"builder": {"model": "new/x", "effort": "high"}, "ghost": {"model": "z"}}}}))
+
+    def test_dry_changes_nothing(self):
+        r = run("profile-switch", "apply", "stable", "--profiles", self.prof, "--agents-dir", self.d / "agents", "--dry")
+        self.assertIn("would change: builder", r.stdout)
+        self.assertEqual(json.loads((self.d / "agents" / "builder.json").read_text())["model"], "old")
+
+    def test_apply_changes_only_model_and_effort(self):
+        run("profile-switch", "apply", "stable", "--profiles", self.prof, "--agents-dir", self.d / "agents")
+        cur = json.loads((self.d / "agents" / "builder.json").read_text())
+        self.assertEqual((cur["model"], cur["effort"], cur["prompt"]), ("new/x", "high", "keep me"))
+        self.assertIn("matches=stable", run("profile-switch", "status", "--profiles", self.prof, "--agents-dir", self.d / "agents").stdout)
+
+    def test_agent_name_cannot_escape_directory(self):
+        outside = self.d / "outside.json"; outside.write_text(json.dumps({"model": "keep"}))
+        self.prof.write_text(json.dumps({"profiles": {"p": {"../outside": {"model": "hacked"}, "a/b": {"model": "x"}}}}))
+        r = run("profile-switch", "apply", "p", "--profiles", self.prof, "--agents-dir", self.d / "agents")
+        self.assertIn("invalid agent name", r.stdout)
+        self.assertEqual(json.loads(outside.read_text())["model"], "keep")
+
+    def test_unknown_profile_fails(self):
+        self.assertNotEqual(run("profile-switch", "apply", "nope", "--profiles", self.prof, "--agents-dir", self.d / "agents").returncode, 0)
+
+if __name__ == "__main__":
+    unittest.main()

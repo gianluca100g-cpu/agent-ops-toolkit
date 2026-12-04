@@ -1,0 +1,24 @@
+{
+  "profiles": {
+    "stable": {
+      "builder": {
+        "model": "provider-a/large",
+        "effort": "medium"
+      },
+      "reviewer": {
+        "model": "provider-b/large",
+        "effort": "high"
+      }
+    },
+    "economy": {
+      "builder": {
+        "model": "provider-a/small",
+        "effort": "low"
+      },
+      "reviewer": {
+        "model": "provider-b/small",
+        "effort": "medium"
+      }
+    }
+  }
+}

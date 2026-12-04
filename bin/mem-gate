@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""mem-gate: exit 0 when the machine has room for heavy work, 1 under memory pressure.
+
+  mem-gate [--min-free-pct 15] [--max-swap-mb 2048]
+Reads macOS (vm_stat, sysctl) or Linux (/proc/meminfo). For tests, MEM_GATE_FREE_PCT and MEM_GATE_SWAP_MB override readings.
+Use it before launching parallel jobs:  mem-gate && start-heavy-job
+"""
+import argparse, os, re, subprocess, sys
+
+def read_metrics():
+    if "MEM_GATE_FREE_PCT" in os.environ:
+        return float(os.environ["MEM_GATE_FREE_PCT"]), float(os.environ.get("MEM_GATE_SWAP_MB", 0))
+    if sys.platform == "darwin":
+        vm = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+        page = int(re.search(r"page size of (\d+)", vm).group(1))
+        n = lambda k: int(re.search(k + r":\s+(\d+)", vm).group(1))
+        free = n("Pages free") + n("Pages inactive") + n("Pages speculative")
+        total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout) // page
+        sw = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout
+        used = re.search(r"used = ([\d.]+)M", sw)
+        return 100.0 * free / total, float(used.group(1)) if used else 0.0
+    mi = {k: int(v) for k, v in re.findall(r"(\w+):\s+(\d+) kB", open("/proc/meminfo").read())}
+    return 100.0 * mi["MemAvailable"] / mi["MemTotal"], (mi["SwapTotal"] - mi["SwapFree"]) / 1024.0
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--min-free-pct", type=float, default=15)
+    ap.add_argument("--max-swap-mb", type=float, default=2048)
+    a = ap.parse_args()
+    free, swap = read_metrics()
+    ok = free >= a.min_free_pct and swap <= a.max_swap_mb
+    print(f"{'OK' if ok else 'PRESSURE'}: free={free:.1f}% swap={swap:.0f}MB")
+    return 0 if ok else 1
+
+if __name__ == "__main__":
+    sys.exit(main())

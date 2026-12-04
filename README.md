@@ -1,0 +1,38 @@
+English | [Español](README.es.md)
+
+# agent-ops-toolkit
+
+Three small, dependency-free utilities for running automated workers safely.
+
+| Tool | What it does |
+| --- | --- |
+| `bin/bounded-run` | Run a command with a timeout (kills the process group, exit 124) and a capped console tail; the full output is kept in a log file. |
+| `bin/mem-gate` | Exit 0 only if free memory and swap allow heavy work (macOS and Linux). Use as `mem-gate && start-job`. |
+| `bin/profile-switch` | Apply a named profile (model and effort per agent) to a folder of agent JSON files, with `--dry` preview. |
+
+## Install
+
+```sh
+git clone <this repo> && cd agent-ops-toolkit && chmod +x bin/*
+export PATH="$PWD/bin:$PATH"
+```
+
+Python 3.8+. Standard library only.
+
+## Example
+
+```sh
+bounded-run --timeout 120 --tail 2000 -- npm test
+mem-gate --min-free-pct 20 --max-swap-mb 1024 && ./launch-workers.sh
+profile-switch apply economy --profiles examples/profiles.example.json --agents-dir ./agents --dry
+```
+
+## Tests
+
+```sh
+bash tests/run.sh
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
